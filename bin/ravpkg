@@ -498,7 +498,8 @@ case "$COMMAND" in
                     _rollback_transaction "$dep_name"
                     exit 1
                 fi
-                dep_manifest_cs="$(tar -xf "$TMP_DEP" -O manifest.json 2>/dev/null | jq -r '.checksum // empty' 2>/dev/null | tr -d '\r' || true)"
+                dep_manifest_cs="$(tar -xf "$TMP_DEP" -O manifest.json 2>/dev/null | jq -r '.checksum // empty' 2>/dev/null || true)"
+                dep_manifest_cs="${dep_manifest_cs//$'\r'/}"
                 if [[ -n "$dep_manifest_cs" && -n "$dep_cs" && "$dep_manifest_cs" != "$dep_cs" ]]; then
                     echo "Error: checksum disagreement between index and manifest for dependency '$dep_name'!" >&2
                     rm -f "$TMP_DEP" "${TMP_DEP}.sig"
@@ -545,7 +546,8 @@ case "$COMMAND" in
                     _rollback_transaction "$target_name"
                     exit 1
                 fi
-                target_manifest_cs="$(tar -xf "$TMP_TARGET" -O manifest.json 2>/dev/null | jq -r '.checksum // empty' 2>/dev/null | tr -d '\r' || true)"
+                target_manifest_cs="$(tar -xf "$TMP_TARGET" -O manifest.json 2>/dev/null | jq -r '.checksum // empty' 2>/dev/null || true)"
+                target_manifest_cs="${target_manifest_cs//$'\r'/}"
                 if [[ -n "$target_manifest_cs" && -n "$target_idx_cs" && "$target_manifest_cs" != "$target_idx_cs" ]]; then
                     echo "Error: checksum disagreement between repository index and package manifest for '$target_name'!" >&2
                     rm -f "$TMP_TARGET" "${TMP_TARGET}.sig"

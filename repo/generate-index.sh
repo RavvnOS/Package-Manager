@@ -107,11 +107,16 @@ else
         fi
 
         # Check required fields: name, version, checksum
-        local_name="$(jq -r '.name // empty' "$mf" 2>/dev/null | tr -d '\r')"
-        local_version="$(jq -r '.version // empty' "$mf" 2>/dev/null | tr -d '\r')"
-        local_checksum="$(jq -r '.checksum // empty' "$mf" 2>/dev/null | tr -d '\r')"
-        local_description="$(jq -r '.description // ""' "$mf" 2>/dev/null | tr -d '\r')"
-        local_download_url="$(jq -r '.download_url // empty' "$mf" 2>/dev/null | tr -d '\r')"
+        local_name="$(jq -r '.name // empty' "$mf" 2>/dev/null)"
+        local_name="${local_name//$'\r'/}"
+        local_version="$(jq -r '.version // empty' "$mf" 2>/dev/null)"
+        local_version="${local_version//$'\r'/}"
+        local_checksum="$(jq -r '.checksum // empty' "$mf" 2>/dev/null)"
+        local_checksum="${local_checksum//$'\r'/}"
+        local_description="$(jq -r '.description // ""' "$mf" 2>/dev/null)"
+        local_description="${local_description//$'\r'/}"
+        local_download_url="$(jq -r '.download_url // empty' "$mf" 2>/dev/null)"
+        local_download_url="${local_download_url//$'\r'/}"
         local_deps="$(jq -c '.dependencies // []' "$mf" 2>/dev/null || echo "[]")"
         local_conflicts="$(jq -c '.conflicts // []' "$mf" 2>/dev/null || echo "[]")"
         local_provides="$(jq -c '.provides // []' "$mf" 2>/dev/null || echo "[]")"

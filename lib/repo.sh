@@ -131,6 +131,7 @@ repo_fetch_index() {
 }
 
 # Perform case-insensitive search against cached index JSON
+# Uses in-memory SQLite for large indexes (>1000 packages) for better performance
 repo_search() {
     local index_cache="$1"
     local query="$2"
@@ -149,6 +150,16 @@ repo_search() {
         return 1
     fi
 
+    # Try to load into in-memory SQLite for large indexes
+    repo_load_index_sqlite "$index_cache"
+
+    # If SQLite loaded successfully, use it for faster search
+    if [[ -n "${REPO_SQLITE_DB:-}" ]]; then
+        repo_search_sqlite "$query"
+        return $?
+    fi
+
+    # Fallback to jq-based search for small indexes
     # Case-insensitive substring match against package name and description
     local matches
     matches="$(jq -c --arg q "$query" '[.[] | select(
@@ -176,6 +187,7 @@ repo_search() {
 }
 
 # Look up a package by exact name in index JSON (returns JSON object for latest version)
+# Uses in-memory SQLite for large indexes (>1000 packages) for better performance
 repo_lookup_package() {
     local index_cache="$1"
     local pkg_name="$2"
@@ -185,12 +197,143 @@ repo_lookup_package() {
         return 1
     fi
 
+    # Try to load into in-memory SQLite for large indexes
+    repo_load_index_sqlite "$index_cache"
+
+    # If SQLite loaded successfully, use it for faster lookup
+    if [[ -n "${REPO_SQLITE_DB:-}" ]]; then
+        repo_lookup_package_sqlite "$pkg_name"
+        return $?
+    fi
+
+    # Fallback to jq-based lookup for small indexes
     local entry
     entry="$(jq -c --arg name "$pkg_name" '[.[] | select(.name == $name)] | sort_by(.version) | reverse | .[0] // empty' "$index_cache" 2>/dev/null || true)"
     if [[ -z "$entry" || "$entry" == "null" ]]; then
         return 1
     fi
     echo "$entry"
+    return 0
+}
+
+# Threshold for using in-memory SQLite index (packages)
+REPO_SQLITE_THRESHOLD=1000
+
+# Load repository index into in-memory SQLite for fast queries on large indexes
+# Returns 0 on success, 1 on failure. Sets REPO_SQLITE_DB global to the DB handle.
+repo_load_index_sqlite() {
+    local index_cache="$1"
+
+    if [[ ! -f "$index_cache" || ! -r "$index_cache" ]]; then
+        return 1
+    fi
+
+    # Check if index is large enough to benefit from SQLite
+    local count
+    count="$(jq 'length' "$index_cache" 2>/dev/null || echo 0)"
+    [[ "$count" -lt "$REPO_SQLITE_THRESHOLD" ]] && return 1
+
+    # Create in-memory SQLite database
+    local sqlite_db
+    sqlite_db=":memory:"
+
+    # Create table and import data
+    if ! sqlite3 "$sqlite_db" "
+        CREATE TABLE packages (
+            name TEXT PRIMARY KEY,
+            version TEXT NOT NULL,
+            description TEXT,
+            download_url TEXT,
+            checksum TEXT,
+            dependencies TEXT,
+            conflicts TEXT,
+            provides TEXT
+        );
+        CREATE INDEX idx_packages_name ON packages(name);
+        CREATE INDEX idx_packages_version ON packages(version);
+    " 2>/dev/null; then
+        return 1
+    fi
+
+    # Import packages using jq to generate INSERT statements
+    local insert_sql
+    insert_sql="$(jq -r '
+        .[] |
+        "INSERT OR REPLACE INTO packages (name, version, description, download_url, checksum, dependencies, conflicts, provides) VALUES (" +
+        ((.name // "") | @json) + ", " +
+        ((.version // "") | @json) + ", " +
+        ((.description // "") | @json) + ", " +
+        ((.download_url // "") | @json) + ", " +
+        ((.checksum // "") | @json) + ", " +
+        ((.dependencies // []) | @json) + ", " +
+        ((.conflicts // []) | @json) + ", " +
+        ((.provides // []) | @json) + ");"
+    ' "$index_cache" 2>/dev/null)"
+
+    if [[ -n "$insert_sql" ]]; then
+        if ! echo "$insert_sql" | sqlite3 "$sqlite_db" 2>/dev/null; then
+            return 1
+        fi
+    fi
+
+    REPO_SQLITE_DB="$sqlite_db"
+    return 0
+}
+
+# Search using in-memory SQLite index (for large repositories)
+repo_search_sqlite() {
+    local query="$1"
+
+    if [[ -z "${REPO_SQLITE_DB:-}" ]]; then
+        return 1
+    fi
+
+    local matches
+    matches="$(sqlite3 -json "$REPO_SQLITE_DB" "
+        SELECT name, version, COALESCE(description, '-') as description
+        FROM packages
+        WHERE lower(name) LIKE lower('%' || '$query' || '%')
+           OR lower(COALESCE(description, '')) LIKE lower('%' || '$query' || '%')
+        ORDER BY name;
+    " 2>/dev/null)"
+
+    if [[ -z "$matches" || "$matches" == "[]" ]]; then
+        echo "No packages found matching '$query'."
+        return 0
+    fi
+
+    # Parse JSON output from sqlite3 -json
+    printf "%-18s %-10s %s\n" "NAME" "VERSION" "DESCRIPTION"
+    echo "$matches" | jq -r '.[] | [.name, .version, .description] | @tsv' | while IFS=$'\t' read -r name ver desc; do
+        printf "%-18s %-10s %s\n" "$name" "$ver" "$desc"
+    done
+    return 0
+}
+
+# Lookup package using in-memory SQLite index
+repo_lookup_package_sqlite() {
+    local pkg_name="$1"
+
+    if [[ -z "${REPO_SQLITE_DB:-}" ]]; then
+        return 1
+    fi
+
+    local entry
+    entry="$(sqlite3 -json "$REPO_SQLITE_DB" "
+        SELECT name, version, description, download_url, checksum,
+               dependencies, conflicts, provides
+        FROM packages
+        WHERE name = '$pkg_name'
+        ORDER BY version DESC
+        LIMIT 1;
+    " 2>/dev/null)"
+
+    if [[ -z "$entry" || "$entry" == "[]" ]]; then
+        return 1
+    fi
+
+    # Convert sqlite3 -json output to the expected format
+    echo "$entry" | jq -c '.[0]'
     return 0
 }
 
@@ -294,14 +437,15 @@ repo_verify_checksum() {
         return 1
     fi
 
-    expected="$(echo "$expected" | tr -d '\r')"
+    expected="${expected//$'\r'/}"
     if [[ -z "$expected" ]]; then
         return 1
     fi
 
     # 1. Direct archive checksum
     local file_cs
-    file_cs="$(_calc_sha256 "$file" | tr -d '\r')"
+    file_cs="$(_calc_sha256 "$file")"
+    file_cs="${file_cs//$'\r'/}"
     if [[ "$file_cs" == "$expected" ]]; then
         return 0
     fi
@@ -309,7 +453,7 @@ repo_verify_checksum() {
     # 2. Uncompressed payload stream (excluding manifest.json)
     local stream_cs
     stream_cs="$(tar -xf "$file" --exclude=manifest.json -O 2>/dev/null | _calc_sha256 - || echo "")"
-    stream_cs="$(echo "$stream_cs" | tr -d '\r')"
+    stream_cs="${stream_cs//$'\r'/}"
     if [[ -n "$stream_cs" && "$stream_cs" == "$expected" ]]; then
         return 0
     fi
