@@ -43,8 +43,8 @@ semver_satisfies() {
     local installed_ver="$1"
     local constraint="${2:-*}"
 
-    constraint="$(echo "$constraint" | tr -d ' \r')"
-    installed_ver="$(echo "$installed_ver" | tr -d ' \r')"
+    constraint="${constraint//[ $'\r']/}"
+    installed_ver="${installed_ver//[ $'\r']/}"
 
     if [[ -z "$constraint" || "$constraint" == "*" ]]; then
         return 0
@@ -102,7 +102,8 @@ _check_cycles() {
     local i
     for ((i=0; i<deps_count; i++)); do
         local dep_name
-        dep_name="$(echo "$manifest_json" | jq -r ".dependencies[$i].name" | tr -d '\r')"
+        dep_name="$(echo "$manifest_json" | jq -r ".dependencies[$i].name")"
+        dep_name="${dep_name//$'\r'/}"
 
         # Check self-dependency
         if [[ "$dep_name" == "$pkg_name" ]]; then
@@ -125,7 +126,8 @@ _check_cycles() {
         local dep_pkg_json
         if dep_pkg_json="$(db_get_package "$db_path" "$dep_name" 2>/dev/null)"; then
             local dep_manifest_path
-            dep_manifest_path="$(echo "$dep_pkg_json" | jq -r '.manifest_path' | tr -d '\r')"
+            dep_manifest_path="$(echo "$dep_pkg_json" | jq -r '.manifest_path')"
+            dep_manifest_path="${dep_manifest_path//$'\r'/}"
             if [[ ! -f "$dep_manifest_path" && -n "$root_prefix" && -f "${root_prefix%/}$dep_manifest_path" ]]; then
                 dep_manifest_path="${root_prefix%/}$dep_manifest_path"
             fi
@@ -169,7 +171,8 @@ _find_installed_provider() {
     local p
     for ((p=0; p<count; p++)); do
         local inst_manifest
-        inst_manifest="$(echo "$all_pkgs_json" | jq -r ".[$p].manifest_path" | tr -d '\r')"
+        inst_manifest="$(echo "$all_pkgs_json" | jq -r ".[$p].manifest_path")"
+        inst_manifest="${inst_manifest//$'\r'/}"
         if [[ ! -f "$inst_manifest" && -n "$root_prefix" && -f "${root_prefix%/}$inst_manifest" ]]; then
             inst_manifest="${root_prefix%/}$inst_manifest"
         fi
@@ -198,7 +201,8 @@ check_package_conflicts() {
     local root_prefix="${3:-}"
 
     local pkg_name
-    pkg_name="$(echo "$manifest_json" | jq -r '.name // empty' | tr -d '\r')"
+    pkg_name="$(echo "$manifest_json" | jq -r '.name // empty')"
+    pkg_name="${pkg_name//$'\r'/}"
 
     local conflicts_json
     conflicts_json="$(echo "$manifest_json" | jq -c '.conflicts // []' 2>/dev/null || echo "[]")"
@@ -225,22 +229,26 @@ check_package_conflicts() {
         local c
         for ((c=0; c<conflicts_count; c++)); do
             local conflict_target
-            conflict_target="$(echo "$conflicts_json" | jq -r ".[$c]" | tr -d '\r')"
+            conflict_target="$(echo "$conflicts_json" | jq -r ".[$c]")"
+            conflict_target="${conflict_target//$'\r'/}"
             [[ -z "$conflict_target" ]] && continue
 
             # Check if installed package matches name
             local inst_pkg
             if inst_pkg="$(db_get_package "$db_path" "$conflict_target" 2>/dev/null)"; then
                 local inst_ver
-                inst_ver="$(echo "$inst_pkg" | jq -r '.version' | tr -d '\r')"
+                inst_ver="$(echo "$inst_pkg" | jq -r '.version')"
+                inst_ver="${inst_ver//$'\r'/}"
                 detected_conflicts+=("conflicts with installed package '$conflict_target' (version $inst_ver)")
             else
                 # Check if an installed package provides conflict_target
                 local p
                 for ((p=0; p<installed_count; p++)); do
                     local other_name other_manifest
-                    other_name="$(echo "$all_pkgs_json" | jq -r ".[$p].name" | tr -d '\r')"
-                    other_manifest="$(echo "$all_pkgs_json" | jq -r ".[$p].manifest_path" | tr -d '\r')"
+                    other_name="$(echo "$all_pkgs_json" | jq -r ".[$p].name")"
+                    other_name="${other_name//$'\r'/}"
+                    other_manifest="$(echo "$all_pkgs_json" | jq -r ".[$p].manifest_path")"
+                    other_manifest="${other_manifest//$'\r'/}"
                     if [[ ! -f "$other_manifest" && -n "$root_prefix" && -f "${root_prefix%/}$other_manifest" ]]; then
                         other_manifest="${root_prefix%/}$other_manifest"
                     fi
@@ -260,10 +268,13 @@ check_package_conflicts() {
     local p
     for ((p=0; p<installed_count; p++)); do
         local other_name other_ver other_manifest
-        other_name="$(echo "$all_pkgs_json" | jq -r ".[$p].name" | tr -d '\r')"
+        other_name="$(echo "$all_pkgs_json" | jq -r ".[$p].name")"
+        other_name="${other_name//$'\r'/}"
         [[ "$other_name" == "$pkg_name" ]] && continue
-        other_ver="$(echo "$all_pkgs_json" | jq -r ".[$p].version" | tr -d '\r')"
-        other_manifest="$(echo "$all_pkgs_json" | jq -r ".[$p].manifest_path" | tr -d '\r')"
+        other_ver="$(echo "$all_pkgs_json" | jq -r ".[$p].version")"
+        other_ver="${other_ver//$'\r'/}"
+        other_manifest="$(echo "$all_pkgs_json" | jq -r ".[$p].manifest_path")"
+        other_manifest="${other_manifest//$'\r'/}"
         if [[ ! -f "$other_manifest" && -n "$root_prefix" && -f "${root_prefix%/}$other_manifest" ]]; then
             other_manifest="${root_prefix%/}$other_manifest"
         fi
@@ -280,7 +291,8 @@ check_package_conflicts() {
                 local pr
                 for ((pr=0; pr<provides_count; pr++)); do
                     local prov_name
-                    prov_name="$(echo "$provides_json" | jq -r ".[$pr]" | tr -d '\r')"
+                    prov_name="$(echo "$provides_json" | jq -r ".[$pr]")"
+                    prov_name="${prov_name//$'\r'/}"
                     local conf_prov
                     conf_prov="$(jq --arg pv "$prov_name" '[(.conflicts // [])[] | select(. == $pv)] | length' "$other_manifest" 2>/dev/null || echo 0)"
                     if [[ "$conf_prov" -gt 0 ]]; then
@@ -309,7 +321,8 @@ check_package_dependencies() {
     local root_prefix="${3:-}"
 
     local pkg_name
-    pkg_name="$(echo "$manifest_json" | jq -r '.name' | tr -d '\r')"
+    pkg_name="$(echo "$manifest_json" | jq -r '.name')"
+    pkg_name="${pkg_name//$'\r'/}"
 
     # 1. Circular dependency detection
     if ! _check_cycles "$pkg_name" "$manifest_json" "$db_path" "$root_prefix" "$pkg_name"; then
@@ -327,8 +340,10 @@ check_package_dependencies() {
     local i
     for ((i=0; i<deps_count; i++)); do
         local dep_name dep_constraint
-        dep_name="$(echo "$manifest_json" | jq -r ".dependencies[$i].name" | tr -d '\r')"
-        dep_constraint="$(echo "$manifest_json" | jq -r ".dependencies[$i].constraint // \"*\"" | tr -d '\r')"
+        dep_name="$(echo "$manifest_json" | jq -r ".dependencies[$i].name")"
+        dep_name="${dep_name//$'\r'/}"
+        dep_constraint="$(echo "$manifest_json" | jq -r ".dependencies[$i].constraint // \"*\"")"
+        dep_constraint="${dep_constraint//$'\r'/}"
 
         local pkg_json
         if ! pkg_json="$(_find_installed_provider "$db_path" "$dep_name" "$root_prefix")"; then
@@ -337,7 +352,8 @@ check_package_dependencies() {
         fi
 
         local installed_ver
-        installed_ver="$(echo "$pkg_json" | jq -r '.version' | tr -d '\r')"
+        installed_ver="$(echo "$pkg_json" | jq -r '.version')"
+        installed_ver="${installed_ver//$'\r'/}"
         if ! semver_satisfies "$installed_ver" "$dep_constraint"; then
             unsatisfied_deps+=("$dep_name: installed version '$installed_ver' does not satisfy required constraint '$dep_constraint'")
         fi
@@ -376,10 +392,13 @@ check_package_dependents_warning() {
     local i
     for ((i=0; i<count; i++)); do
         local other_name other_ver other_manifest
-        other_name="$(echo "$all_pkgs_json" | jq -r ".[$i].name" | tr -d '\r')"
+        other_name="$(echo "$all_pkgs_json" | jq -r ".[$i].name")"
+        other_name="${other_name//$'\r'/}"
         [[ "$other_name" == "$target_pkg" ]] && continue
-        other_ver="$(echo "$all_pkgs_json" | jq -r ".[$i].version" | tr -d '\r')"
-        other_manifest="$(echo "$all_pkgs_json" | jq -r ".[$i].manifest_path" | tr -d '\r')"
+        other_ver="$(echo "$all_pkgs_json" | jq -r ".[$i].version")"
+        other_ver="${other_ver//$'\r'/}"
+        other_manifest="$(echo "$all_pkgs_json" | jq -r ".[$i].manifest_path")"
+        other_manifest="${other_manifest//$'\r'/}"
 
         if [[ ! -f "$other_manifest" && -n "$root_prefix" && -f "${root_prefix%/}$other_manifest" ]]; then
             other_manifest="${root_prefix%/}$other_manifest"
@@ -435,7 +454,8 @@ _find_highest_satisfying_candidate() {
         for ((c=0; c<count; c++)); do
             local entry cand_ver
             entry="$(echo "$matching_json" | jq -c ".[$c]")"
-            cand_ver="$(echo "$entry" | jq -r '.version' | tr -d '\r')"
+            cand_ver="$(echo "$entry" | jq -r '.version')"
+            cand_ver="${cand_ver//$'\r'/}"
 
             if semver_satisfies "$cand_ver" "$constraint"; then
                 if [[ -z "$best_ver" ]]; then
@@ -465,7 +485,8 @@ _find_highest_satisfying_candidate() {
             for ((c=0; c<count; c++)); do
                 local entry cand_ver
                 entry="$(echo "$matching_json" | jq -c ".[$c]")"
-                cand_ver="$(echo "$entry" | jq -r '.version' | tr -d '\r')"
+                cand_ver="$(echo "$entry" | jq -r '.version')"
+                cand_ver="${cand_ver//$'\r'/}"
 
                 if semver_satisfies "$cand_ver" "$constraint"; then
                     if [[ -z "$best_ver" ]]; then
@@ -534,8 +555,10 @@ deps_build_install_plan() {
         local d
         for ((d=0; d<deps_count; d++)); do
             local dep_name dep_constraint
-            dep_name="$(echo "$manifest_json" | jq -r ".dependencies[$d].name" | tr -d '\r')"
-            dep_constraint="$(echo "$manifest_json" | jq -r ".dependencies[$d].constraint // \"*\"" | tr -d '\r')"
+            dep_name="$(echo "$manifest_json" | jq -r ".dependencies[$d].name")"
+            dep_name="${dep_name//$'\r'/}"
+            dep_constraint="$(echo "$manifest_json" | jq -r ".dependencies[$d].constraint // \"*\"")"
+            dep_constraint="${dep_constraint//$'\r'/}"
 
             # 1. Skip if already resolved and scheduled in the plan (deduplicates diamond and virtual dependencies)
             local already_resolved=0
@@ -543,8 +566,10 @@ deps_build_install_plan() {
             for ((pl=0; pl<${#PLAN_ENTRIES[@]}; pl++)); do
                 local pl_item="${PLAN_ENTRIES[pl]}"
                 local pl_name pl_ver
-                pl_name="$(echo "$pl_item" | jq -r '.name' | tr -d '\r')"
-                pl_ver="$(echo "$pl_item" | jq -r '.version' | tr -d '\r')"
+                pl_name="$(echo "$pl_item" | jq -r '.name')"
+                pl_name="${pl_name//$'\r'/}"
+                pl_ver="$(echo "$pl_item" | jq -r '.version')"
+                pl_ver="${pl_ver//$'\r'/}"
                 if [[ "$pl_name" == "$dep_name" ]]; then
                     already_resolved=1
                     break
@@ -577,8 +602,10 @@ deps_build_install_plan() {
             local pkg_json
             if pkg_json="$(_find_installed_provider "$db_path" "$dep_name" "$root_prefix")"; then
                 local installed_ver inst_pkg_name
-                inst_pkg_name="$(echo "$pkg_json" | jq -r '.name' | tr -d '\r')"
-                installed_ver="$(echo "$pkg_json" | jq -r '.version' | tr -d '\r')"
+                inst_pkg_name="$(echo "$pkg_json" | jq -r '.name')"
+                inst_pkg_name="${inst_pkg_name//$'\r'/}"
+                installed_ver="$(echo "$pkg_json" | jq -r '.version')"
+                installed_ver="${installed_ver//$'\r'/}"
                 if semver_satisfies "$installed_ver" "$dep_constraint"; then
                     # Satisfied by existing installation
                     continue

@@ -23,9 +23,12 @@ pkg_remove() {
     fi
 
     local version manifest_path files_raw
-    version="$(echo "$pkg_json" | jq -r '.version' | tr -d '\r')"
-    manifest_path="$(echo "$pkg_json" | jq -r '.manifest_path' | tr -d '\r')"
-    files_raw="$(echo "$pkg_json" | jq -r '.installed_files' | tr -d '\r')"
+    version="$(echo "$pkg_json" | jq -r '.version')"
+    version="${version//$'\r'/}"
+    manifest_path="$(echo "$pkg_json" | jq -r '.manifest_path')"
+    manifest_path="${manifest_path//$'\r'/}"
+    files_raw="$(echo "$pkg_json" | jq -r '.installed_files')"
+    files_raw="${files_raw//$'\r'/}"
 
     echo "[REMOVE] Removing package: $package_name ($version)..."
 
@@ -34,7 +37,7 @@ pkg_remove() {
 
     # 2. Parse installed files list
     local -a files_to_remove=()
-    mapfile -t files_to_remove < <(echo "$files_raw" | jq -r 'if type == "string" then (fromjson? // []) else . end | .[]' 2>/dev/null | tr -d '\r' || true)
+    mapfile -t files_to_remove < <(echo "$files_raw" | jq -r 'if type == "string" then (fromjson? // []) else . end | .[]' 2>/dev/null || true)
 
     local deleted_count=0
     local missing_count=0

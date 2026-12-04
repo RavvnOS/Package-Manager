@@ -23,20 +23,27 @@ _calc_sha256() {
 
 _validate_destination_path() {
     local dest="$1"
-    # Destination must be an absolute path
-    if [[ "$dest" != /* ]]; then
+
+    # Accept Windows absolute paths (C:\, D:\, etc.) in addition to POSIX paths
+    local is_windows_abs=0
+    if [[ "$dest" =~ ^[a-zA-Z]:[\\/] ]]; then
+        is_windows_abs=1
+    fi
+
+    # Destination must be an absolute path (POSIX) or Windows absolute path
+    if [[ "$is_windows_abs" -eq 0 && "$dest" != /* ]]; then
         echo "Error: destination path must be absolute: '$dest'" >&2
         return 1
     fi
 
-    # Disallow directory traversal (..)
-    if [[ "$dest" == *"/.."* || "$dest" == *"/../"* || "$dest" == *".." ]]; then
+    # Disallow directory traversal (..) - supports both POSIX and Windows paths
+    if [[ "$dest" == *"/.."* || "$dest" == *"/../"* || "$dest" == *".." || "$dest" == *'\..'* || "$dest" == *'\..\'* ]]; then
         echo "Error: path traversal (..) forbidden in destination path: '$dest'" >&2
         return 1
     fi
 
-    # Disallow consecutive slashes
-    if [[ "$dest" == *"//"* ]]; then
+    # Disallow consecutive slashes (both forward and backslashes)
+    if [[ "$dest" == *"//"* || "$dest" == *"\\\\"* ]]; then
         echo "Error: malformed destination path containing consecutive slashes: '$dest'" >&2
         return 1
     fi
@@ -54,12 +61,15 @@ _install_rollback() {
                 rm -rf "$target"
                 echo "[ROLLBACK] Removed: $target" >&2
 
-                # Prune parent directories if now empty
+                # Prune parent directories if now empty (supports both POSIX and Windows paths)
                 local pdir
                 pdir="$(dirname "$target")"
-                while [[ -n "$pdir" && "$pdir" != "/" && "$pdir" != "${RAVPKG_ROOT:-}" && "$pdir" != "." ]]; do
+                # Normalize to POSIX for dirname operations
+                local norm_pdir="${pdir//\\//}"
+                while [[ -n "$norm_pdir" && "$norm_pdir" != "/" && "$norm_pdir" != "${RAVPKG_ROOT:-}" && "$norm_pdir" != "." ]]; do
                     rmdir "$pdir" 2>/dev/null || break
                     pdir="$(dirname "$pdir")"
+                    norm_pdir="${pdir//\\//}"
                 done
             fi
         done
@@ -77,10 +87,12 @@ _verify_gpg_signature() {
     local root_prefix="${3:-}"
 
     local pkg_name
-    pkg_name="$(manifest_get_name "$manifest_json" | tr -d '\r')"
+    pkg_name="$(manifest_get_name "$manifest_json")"
+    pkg_name="${pkg_name//$'\r'/}"
 
     local manifest_sig
-    manifest_sig="$(echo "$manifest_json" | jq -r '.signature // empty' 2>/dev/null | tr -d '\r' || true)"
+    manifest_sig="$(echo "$manifest_json" | jq -r '.signature // empty' 2>/dev/null || true)"
+    manifest_sig="${manifest_sig//$'\r'/}"
 
     local sig_file=""
     if [[ -n "$manifest_sig" ]]; then
@@ -190,9 +202,12 @@ pkg_install() {
     fi
 
     local pkg_name pkg_version expected_checksum
-    pkg_name="$(manifest_get_name "$manifest_json" | tr -d '\r')"
-    pkg_version="$(manifest_get_version "$manifest_json" | tr -d '\r')"
-    expected_checksum="$(manifest_get_checksum "$manifest_json" | tr -d '\r')"
+    pkg_name="$(manifest_get_name "$manifest_json")"
+    pkg_name="${pkg_name//$'\r'/}"
+    pkg_version="$(manifest_get_version "$manifest_json")"
+    pkg_version="${pkg_version//$'\r'/}"
+    expected_checksum="$(manifest_get_checksum "$manifest_json")"
+    expected_checksum="${expected_checksum//$'\r'/}"
 
     # 2.2 Validate install_paths for path traversal forbidden patterns early
     local mappings_count
@@ -200,7 +215,8 @@ pkg_install() {
     local chk_i
     for ((chk_i=0; chk_i<mappings_count; chk_i++)); do
         local dest_chk
-        dest_chk="$(echo "$manifest_json" | jq -r ".install_paths[$chk_i].destination" | tr -d '\r')"
+        dest_chk="$(echo "$manifest_json" | jq -r ".install_paths[$chk_i].destination")"
+        dest_chk="${dest_chk//$'\r'/}"
         if ! _validate_destination_path "$dest_chk"; then
             rm -rf "$STAGE_DIR"
             trap - ERR
@@ -248,13 +264,13 @@ pkg_install() {
         # Compute actual checksum without extracting payload to disk
         local actual_checksum=""
         local file_checksum
-        file_checksum="$(_calc_sha256 "$package_file" | tr -d '\r')"
+        file_checksum="$(_calc_sha256 "$package_file")"
+        file_checksum="${file_checksum//$'\r'/}"
         if [[ "$file_checksum" == "$expected_checksum" ]]; then
             actual_checksum="$file_checksum"
         else
             # Stream uncompressed archive payload contents excluding manifest.json
             actual_checksum="$(tar -xf "$package_file" --exclude=manifest.json -O 2>/dev/null | _calc_sha256 - || echo "")"
-            actual_checksum="$(echo "$actual_checksum" | tr -d '\r')"
             actual_checksum="${actual_checksum//$'\r'/}"
         fi
 
@@ -292,8 +308,10 @@ pkg_install() {
 
     for ((i=0; i<mappings_count; i++)); do
         local src dest
-        src="$(echo "$manifest_json" | jq -r ".install_paths[$i].source" | tr -d '\r')"
-        dest="$(echo "$manifest_json" | jq -r ".install_paths[$i].destination" | tr -d '\r')"
+        src="$(echo "$manifest_json" | jq -r ".install_paths[$i].source")"
+        src="${src//$'\r'/}"
+        dest="$(echo "$manifest_json" | jq -r ".install_paths[$i].destination")"
+        dest="${dest//$'\r'/}"
 
         if [[ ! -e "$STAGE_DIR/$src" ]]; then
             echo "Error: manifest declares source '$src' but it does not exist in package archive" >&2
